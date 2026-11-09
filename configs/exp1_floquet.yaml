@@ -1,0 +1,63 @@
+# Experiment 1 (T-1): Floquet heating of looped transformers.
+# Run: python -m experiments.exp1_floquet.run --config configs/exp1_floquet.yaml --profile smoke
+# Device: "auto" picks cuda > mps (Apple Silicon) > cpu.
+
+common:
+  device: auto
+  task: parity            # parity | khop | add
+  task_kwargs: {n_bits: 32}
+  d_model: 128
+  n_heads: 4
+  n_layers: 2
+  d_ff: 512
+  L_train: 8
+  # fixed_L:    every alpha trains with L_train loops (total "time" = alpha*L_train shrinks)
+  # fixed_time: L_train = round(T_train / alpha), so total time is the same.
+  #             Then L* ~ 1/alpha is the trivial expectation; P2 asks for MORE than that.
+  alpha_protocol: fixed_L
+  T_train: 8.0
+  train_loops: fixed       # fixed | uniform (sample L in [1, 2*L_train] per step)
+  steps: 3000
+  batch_size: 128
+  lr: 1.0e-3
+  weight_decay: 0.1
+  grad_clip: 1.0
+  eval_batch: 512
+  # evaluation loop counts as multiples of L_train (rounded, min 1): 1/8x .. 16x
+  eval_mult: [0.125, 0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4, 6, 8, 12, 16]
+  inject_input: true
+  seeds: [0, 1, 2]
+
+profiles:
+  # Whole pipeline in minutes; no conclusions from this.
+  smoke:
+    steps: 200
+    seeds: [0]
+    eval_mult: [0.5, 1, 2, 4]
+    grid:
+      - {disorder: none, alpha: [1.0, 0.25], eps: [0.0]}
+      - {disorder: temporal_quenched, alpha: [1.0], eps: [0.1]}
+      - {disorder: spatial, alpha: [1.0], eps: [1.0]}
+
+  # P2: does L* grow exponentially or only linearly in 1/alpha? (no disorder)
+  alpha_sweep:
+    alpha_protocol: fixed_time
+    grid:
+      - {disorder: none, alpha: [1.0, 0.5, 0.25, 0.1], eps: [0.0]}
+
+  # P1 + P3: disorder type x strength at alpha = 0.5
+  disorder_sweep:
+    grid:
+      - {disorder: none, alpha: [0.5], eps: [0.0]}
+      - {disorder: temporal_quenched, alpha: [0.5], eps: [0.01, 0.03, 0.1, 0.3]}
+      - {disorder: temporal_learned, alpha: [0.5], eps: [0.03, 0.1, 0.3]}
+      - {disorder: temporal_annealed, alpha: [0.5], eps: [0.01, 0.03, 0.1, 0.3]}
+      # spatial eps = random on-site frequency scale (radians per unit time)
+      - {disorder: spatial, alpha: [0.5], eps: [0.1, 0.3, 1.0, 3.0]}
+
+  # Interaction: does the best disorder change the alpha scaling?
+  cross:
+    alpha_protocol: fixed_time
+    grid:
+      - {disorder: spatial, alpha: [1.0, 0.5, 0.25, 0.1], eps: [1.0]}
+      - {disorder: temporal_quenched, alpha: [1.0, 0.5, 0.25, 0.1], eps: [0.1]}

@@ -1,0 +1,9 @@
+torch>=2.3
+numpy
+pandas
+matplotlib
+pyyaml
+pytest
+# later experiments (2-4)
+transformers
+datasets
