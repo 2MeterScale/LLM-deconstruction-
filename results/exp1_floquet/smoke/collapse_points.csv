@@ -1,0 +1,5 @@
+run_id,disorder,alpha,eps,seed,L_train,acc_train,L_star,mult_star,censored,max_loop,cos_train,rel_step_train,fixed_point,block_jac_norm,loop_jac_norm,jac_converged
+none_a0.25_e0.0_s0,none,0.25,0.0,0,8,0.65106201171875,inf,inf,True,32,0.9973514080047607,,False,4.848203182220459,2.030641794204712,False
+none_a1.0_e0.0_s0,none,1.0,0.0,0,8,0.7379150390625,inf,inf,True,32,0.9897816181182861,,False,2.832899332046509,3.3760366439819336,False
+spatial_a1.0_e1.0_s0,spatial,1.0,1.0,0,8,0.6173095703125,32.0,4.0,False,32,0.9257311224937439,,False,1.3921819925308228,2.118189573287964,False
+temporal_quenched_a1.0_e0.1_s0,temporal_quenched,1.0,0.1,0,8,0.7158203125,inf,inf,True,32,0.9914189577102661,,False,2.325819730758667,3.057865858078003,False

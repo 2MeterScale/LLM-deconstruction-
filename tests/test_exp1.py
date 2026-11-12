@@ -78,5 +78,29 @@ def test_metrics():
     rank1 = torch.outer(torch.randn(8), torch.randn(4))[None]
     assert participation_ratio(rank1).item() < 1.01
     assert participation_ratio(torch.randn(1, 64, 4)).item() > 3.0
+    same = torch.randn(1, 1, 8).expand(1, 16, 8).contiguous()      # identical tokens
+    assert math.isclose(participation_ratio(same).item(), 1.0)
+    tiny = same + 1e-5 * torch.randn(1, 16, 8)                      # tiny spread
+    assert participation_ratio(tiny).item() >= 1.0
     assert collapse_point([1, 2, 4, 8], [0.5, 1.0, 0.95, 0.5], 2) == 8
     assert math.isinf(collapse_point([1, 2, 4], [0.5, 1.0, 1.0], 2))
+
+
+def test_sphere_state_norm_fixes_token_norm():
+    c = LoopConfig(vocab_size=4, n_out=2, max_seq_len=16, d_model=32, n_heads=2,
+                   n_layers=1, d_ff=64, state_norm="sphere")
+    m = LoopedTransformer(c).eval()
+    x = torch.randint(0, 4, (2, 16))
+    with torch.no_grad():
+        _, _, all_h = m(x, 6, return_all=True)
+    for h in all_h:
+        assert torch.allclose(h.norm(dim=-1), torch.full((2, 16), 32 ** 0.5), atol=1e-3)
+
+
+def test_unknown_state_norm_rejected():
+    c = LoopConfig(vocab_size=4, n_out=2, state_norm="bogus")
+    try:
+        LoopedTransformer(c)
+    except AssertionError:
+        return
+    raise AssertionError("expected AssertionError")

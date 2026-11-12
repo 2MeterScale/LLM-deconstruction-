@@ -1,0 +1,46 @@
+{
+  "device": "mps",
+  "task": "parity",
+  "task_kwargs": {
+    "n_bits": 32
+  },
+  "d_model": 128,
+  "n_heads": 4,
+  "n_layers": 2,
+  "d_ff": 512,
+  "L_train": 8,
+  "alpha_protocol": "fixed_L",
+  "T_train": 8.0,
+  "train_loops": "fixed",
+  "steps": 1000,
+  "batch_size": 128,
+  "lr": 0.001,
+  "weight_decay": 0.1,
+  "grad_clip": 1.0,
+  "eval_batch": 512,
+  "eval_mult": [
+    0.5,
+    1,
+    2,
+    4,
+    8,
+    16
+  ],
+  "inject_input": true,
+  "state_norm": "sphere",
+  "seeds": [
+    0
+  ],
+  "grid": [
+    {
+      "disorder": "none",
+      "alpha": [
+        1.0
+      ],
+      "eps": [
+        0.0
+      ]
+    }
+  ],
+  "profile": "probe"
+}

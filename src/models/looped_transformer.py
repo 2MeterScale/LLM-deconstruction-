@@ -28,6 +28,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torch.func import functional_call
 
+STATE_NORMS = ("none", "sphere", "ln")
 DISORDERS = ("none", "temporal_quenched", "temporal_learned",
              "temporal_annealed", "spatial")
 
@@ -47,6 +48,13 @@ class LoopConfig:
     n_learned: int = 8         # number of trainable delta_k (temporal_learned)
     disorder_seed: int = 0
     inject_input: bool = True  # add the embedding at every loop (common in looped models)
+    # Renormalize h after every loop. With pre-LN blocks f depends on LN(h) only,
+    # so without this the effective step alpha*|f|/|h| decays like 1/k and the
+    # state converges to a ray (self-damping; heating cannot occur).
+    #   none    h as is
+    #   sphere  h <- sqrt(d) * h / |h| per token (constant effective step)
+    #   ln      h <- LayerNorm(h) without affine (also centers)
+    state_norm: str = "none"
 
 
 class Layer(nn.Module):
@@ -90,6 +98,7 @@ class LoopedTransformer(nn.Module):
     def __init__(self, c: LoopConfig):
         super().__init__()
         assert c.disorder in DISORDERS, c.disorder
+        assert c.state_norm in STATE_NORMS, c.state_norm
         self.c = c
         self.tok = nn.Embedding(c.vocab_size, c.d_model)
         self.pos = nn.Embedding(c.max_seq_len, c.d_model)
@@ -155,6 +164,31 @@ class LoopedTransformer(nn.Module):
         out[..., 1::2] = x1 * sin + x2 * cos
         return out
 
+    def _renorm(self, h):
+        if self.c.state_norm == "sphere":
+            return h * (math.sqrt(self.c.d_model) / (h.norm(dim=-1, keepdim=True) + 1e-6))
+        if self.c.state_norm == "ln":
+            return F.layer_norm(h, (self.c.d_model,))
+        return h
+
+    def pre_block(self, h):
+        """State as seen by the block at loop start (spatial rotation applied)."""
+        if self.c.disorder == "spatial" and self.c.eps > 0:
+            return self._rotate(h)
+        return h
+
+    def increment(self, h, e, k: int):
+        """f_{theta_k} evaluated on the (rotated, input-injected) state."""
+        r = self.pre_block(h)
+        # Input injection: the block sees h + e every loop, so the "drive"
+        # keeps a memory of the input (as in Geiping et al. 2025-style models).
+        return self._f(r + e if self.c.inject_input else r, k)
+
+    def step(self, h, e, k: int):
+        """One loop: h_{k+1} = N( R h_k + alpha f_k(R h_k + e) ). Used by forward
+        and by the Jacobian metrics so both see the same map."""
+        return self._renorm(self.pre_block(h) + self.c.alpha * self.increment(h, e, k))
+
     # ---- forward ----------------------------------------------------------
     def forward(self, idx, n_loops: int, return_all: bool = False):
         """Returns logits after n_loops. If return_all, also returns the list of
@@ -164,12 +198,7 @@ class LoopedTransformer(nn.Module):
         h = e
         all_logits, all_h = [], []
         for k in range(n_loops):
-            if self.c.disorder == "spatial" and self.c.eps > 0:
-                h = self._rotate(h)
-            # Input injection: the block sees h + e every loop, so the "drive"
-            # keeps a memory of the input (as in Geiping et al. 2025-style models).
-            x = h + e if self.c.inject_input else h
-            h = h + self.c.alpha * self._f(x, k)
+            h = self.step(h, e, k)
             if return_all:
                 all_h.append(h)
                 all_logits.append(self.head(self.ln_f(h)))

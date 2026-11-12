@@ -21,12 +21,16 @@ import torch.nn.functional as F
 import yaml
 
 from src.metrics.dynamics import per_loop_metrics
+from src.metrics.jacobian import loop_jacobian_norms
 from src.models.looped_transformer import LoopConfig, LoopedTransformer
 from src.tasks.synthetic import make_task
 
 FIELDS = ["run_id", "task", "disorder", "alpha", "eps", "seed", "L_train",
           "train_loops", "loop", "mult", "acc", "loss", "entropy_frac", "norm",
-          "eff_rank", "cos_prev", "train_seconds"]
+          "eff_rank", "cos_prev", "train_seconds",
+          # added later; always append new fields at the END so old CSVs migrate
+          "block_jac_norm", "loop_jac_norm", "jac_converged", "rel_step"]
+JAC_BATCH = 16  # sequences used to linearize the loop map
 
 
 def pick_device(name: str) -> torch.device:
@@ -62,7 +66,8 @@ def train_one(cfg: dict, run: dict, device: torch.device):
                     n_heads=cfg["n_heads"], n_layers=cfg["n_layers"],
                     d_ff=cfg["d_ff"], alpha=run["alpha"],
                     disorder=run["disorder"], eps=run["eps"],
-                    disorder_seed=run["seed"], inject_input=cfg["inject_input"])
+                    disorder_seed=run["seed"], inject_input=cfg["inject_input"],
+                    state_norm=cfg.get("state_norm", "none"))
     model = LoopedTransformer(mc).to(device)
     opt = torch.optim.AdamW(model.parameters(), lr=cfg["lr"],
                             weight_decay=cfg["weight_decay"])
@@ -96,10 +101,44 @@ def train_one(cfg: dict, run: dict, device: torch.device):
         _, all_logits, all_h = model(x, max(loops), return_all=True)
     rows = per_loop_metrics(all_logits, all_h, y, m, task.n_out)
     rows = [r for r in rows if r["loop"] in loops]
-    for r in rows:
-        r.update(task=cfg["task"], L_train=L_train, train_loops=cfg["train_loops"],
-                 mult=r["loop"] / L_train, train_seconds=round(train_s, 1), **run)
-    return rows
+    # Spectral norms of the loop map linearized at the trained state (k = L_train).
+    jac = loop_jacobian_norms(model, x[:JAC_BATCH], L_train)
+    return [dict(r, task=cfg["task"], L_train=L_train, train_loops=cfg["train_loops"],
+                 mult=r["loop"] / L_train, train_seconds=round(train_s, 1), **jac, **run)
+            for r in rows]
+
+
+def parse_overrides(items: list[str]) -> dict:
+    """'key=value' pairs -> dict; values are parsed as YAML (false, 0.5, {a: 1})."""
+    out = {}
+    for item in items:
+        if "=" not in item:
+            raise ValueError(f"--set expects KEY=VALUE, got {item!r}")
+        key, value = item.split("=", 1)
+        out[key.strip()] = yaml.safe_load(value)
+    return out
+
+
+def migrate_csv_fields(csv_path: Path, fields: list[str]) -> bool:
+    """Rewrite an existing runs.csv so its header equals ``fields``.
+    Columns missing in the old file become empty. Returns True if rewritten.
+    Appending rows under a stale header would silently misalign columns."""
+    with open(csv_path, newline="") as f:
+        reader = csv.DictReader(f)
+        old_fields, rows = reader.fieldnames or [], list(reader)
+    if list(old_fields) == list(fields):
+        return False
+    unknown = set(old_fields) - set(fields)
+    if unknown:
+        raise ValueError(f"{csv_path} has columns not in FIELDS: {sorted(unknown)}")
+    tmp = csv_path.with_suffix(".csv.tmp")
+    with open(tmp, "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=fields)
+        w.writeheader()
+        w.writerows({k: r.get(k, "") for k in fields} for r in rows)
+    os.replace(tmp, csv_path)
+    print(f"migrated {csv_path} header: +{sorted(set(fields) - set(old_fields))}")
+    return True
 
 
 def main():
@@ -107,13 +146,17 @@ def main():
     ap.add_argument("--config", default="configs/exp1_floquet.yaml")
     ap.add_argument("--profile", default="smoke")
     ap.add_argument("--out", default="results/exp1_floquet")
+    ap.add_argument("--set", action="append", default=[], metavar="KEY=VALUE",
+                    help="override a config key (YAML value), e.g. --set inject_input=false")
+    ap.add_argument("--name", default=None,
+                    help="output subdirectory (default: profile name)")
     args = ap.parse_args()
 
     raw = yaml.safe_load(open(args.config))
-    cfg = copy.deepcopy(raw["common"])
-    cfg.update(raw["profiles"][args.profile])
+    cfg = {**copy.deepcopy(raw["common"]), **raw["profiles"][args.profile],
+           **parse_overrides(args.set)}
     device = pick_device(cfg["device"])
-    out = Path(args.out) / args.profile
+    out = Path(args.out) / (args.name or args.profile)
     out.mkdir(parents=True, exist_ok=True)
     json.dump(dict(cfg, device=str(device), profile=args.profile),
               open(out / "meta.json", "w"), indent=2)
@@ -121,6 +164,7 @@ def main():
     csv_path = out / "runs.csv"
     done = set()
     if csv_path.exists():
+        migrate_csv_fields(csv_path, FIELDS)
         with open(csv_path) as f:
             done = {r["run_id"] for r in csv.DictReader(f)}
     new_file = not csv_path.exists()
