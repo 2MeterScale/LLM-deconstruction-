@@ -16,10 +16,30 @@ PPL_TOLERANCE = 0.10   # collapse = perplexity more than 10% above its value at 
 METRICS = ["loss", "ppl", "acc", "entropy_frac", "norm", "eff_rank", "rel_step", "cos_prev"]
 
 
+def reference_steps(df: pd.DataFrame) -> int:
+    """Depth the collapse is measured from: train_steps / beta for damped runs
+    (same total time as training), train_steps for older runs without beta."""
+    if "matched_steps" in df.columns and df.matched_steps.notna().all():
+        return int(df.matched_steps.iloc[0])
+    return int(df.train_steps.iloc[0])
+
+
 def aggregate(df: pd.DataFrame) -> pd.DataFrame:
     g = df.groupby("step")[METRICS].mean().reset_index()
-    g["mult"] = g["step"] / int(df.train_steps.iloc[0])
+    g["mult"] = g["step"] / reference_steps(df)
+    beta = float(df.beta.iloc[0]) if "beta" in df.columns else 1.0
+    g["time"] = g["step"] * beta
     return g
+
+
+def collapse_from_best(agg: pd.DataFrame) -> float:
+    """Smallest step after the best-ppl step whose ppl exceeds (1 + tol) x best.
+    Used for damped runs, whose optimum need not sit at the matched depth."""
+    best = agg.ppl.idxmin()
+    ref = agg.loc[best]
+    after = agg[agg.step > ref.step]
+    bad = after[after.ppl > (1 + PPL_TOLERANCE) * ref.ppl]
+    return float(bad.step.iloc[0]) if len(bad) else math.inf
 
 
 def collapse_step(agg: pd.DataFrame, train_steps: int) -> float:
@@ -59,18 +79,20 @@ def main():
     args = ap.parse_args()
     d = Path(args.dir)
     df = pd.read_csv(d / "runs.csv")
-    train_steps = int(df.train_steps.iloc[0])
+    train_steps = reference_steps(df)
     agg = aggregate(df)
     agg.to_csv(d / "by_step.csv", index=False)
     ls = collapse_step(agg, train_steps)
+    lb = collapse_from_best(agg)
     at_train = agg[agg.step == train_steps].iloc[0]
     report = [f"# Exp2 auto-summary ({d.name})", "",
-              f"train_steps = {train_steps}, sequences = {df.batch.nunique() * 0 + len(df[df.step == train_steps])} batches",
+              f"reference steps (train_steps/beta) = {train_steps}, sequences = {df.batch.nunique() * 0 + len(df[df.step == train_steps])} batches",
               f"ppl at train_steps = {at_train.ppl:.2f}, best ppl = {agg.ppl.min():.2f} at step {int(agg.loc[agg.ppl.idxmin(), 'step'])}",
               f"collapse step (ppl +{PPL_TOLERANCE:.0%}) = {'censored (none up to %d)' % agg.step.max() if math.isinf(ls) else int(ls)}",
+              f"collapse step from best ppl = {'censored' if math.isinf(lb) else int(lb)}",
               "", "```", agg.round(4).to_string(index=False), "```"]
     (d / "AUTO_SUMMARY.md").write_text("\n".join(report))
-    plot(agg, train_steps, d, f"{d.name}: loop extrapolation (dotted = train steps)")
+    plot(agg, train_steps, d, f"{d.name}: loop extrapolation (dotted = matched depth)")
     print("\n".join(report))
 
 

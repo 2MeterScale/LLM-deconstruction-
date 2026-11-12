@@ -28,6 +28,11 @@ python -m experiments.exp1_floquet.run --profile cross
 - MPSで未対応の演算が出たら `PYTORCH_ENABLE_MPS_FALLBACK=1` を付けて実行する。
 - 途中で止めても、再実行すると終わった条件は飛ばす。
 
+## 実験2：学習済みループ型LLMの減衰付き反復（β スイープ）
+
+手順と判定ルールは [results/exp2_pretrained/SUMMARY.md](results/exp2_pretrained/SUMMARY.md) の末尾。
+最初に必ず `python -m experiments.exp2_pretrained.run --model ouro --check-native` で、自前のループが Ouro 本来のループと一致することを確かめる。
+
 ## 構成
 
 ```

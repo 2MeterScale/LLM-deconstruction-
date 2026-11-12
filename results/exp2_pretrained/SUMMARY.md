@@ -92,3 +92,41 @@ few lines in `OuroAdapter.iterate` and needs no training. The same hook gives
 the block Jacobian spectral norm at the trained-depth state for both models
 (expected: < 1 for Huginn, ≥ 1 for Ouro), which is the fixed-point-stability
 measurement of option (b).
+
+## Status of the damped-recurrence test (2026-11-12): implemented, not yet run
+
+Code: `--beta`, `--renorm`, `--check-native`, `--jacobian` in `run.py`, and
+`analyze_beta.py` for the cross-beta fit. Tests: `tests/test_exp2_damping.py`
+(weight-free). Nothing below has been executed yet.
+
+Run order on the Mac:
+
+```bash
+# 0) the manual Ouro loop must reproduce Ouro's own loop at beta = 1
+python -m experiments.exp2_pretrained.run --model ouro --check-native
+# 1) sweep (about 1x, 2x, 4x, 8x the beta=1 runtime; beta=0.125 is ~35 min)
+for b in 1 0.5 0.25 0.125; do
+  python -m experiments.exp2_pretrained.run --model ouro --beta $b --jacobian
+done
+python -m experiments.exp2_pretrained.analyze_beta --dirs results/exp2_pretrained/ouro_beta*
+# 2) Jacobian of the contracting model for comparison
+python -m experiments.exp2_pretrained.run --model huginn --beta 1 --max-mult 2 --jacobian
+```
+
+Design choices:
+- One step advances time by beta, so the depth matched to training is
+  train_steps / beta (16 for beta = 0.25). Steps are evaluated at multiples of
+  that depth, up to 16x. L* is measured from the matched depth.
+- `renorm=match` (default for Ouro) rescales the mixed state to the RMS of
+  F(h), because Ouro normalizes after every pass and its layers expect that scale.
+  `--renorm none` is the control.
+- Verdict rule (`analyze_beta.py`): fit log L* against log(1/beta) (power p) and
+  1/beta (exponential). p ~ 1 = trivial time rescaling (null). p > 1 with the
+  exponential preferred by AIC = Floquet-like. Also check whether the best ppl
+  itself degrades as beta shrinks (damping breaks the trained map).
+- The Jacobian is sigma_max of the undamped one-pass map dF/dh at the
+  matched-depth state, 1 sequence, power iteration. It is a norm, not the
+  spectral radius. If the double backward fails on MPS, the error is written to
+  jacobian.json and the sweep continues.
+- Behavior change: with `--beta 1` Ouro now uses the manual loop. The earlier
+  results in `ouro/` used Ouro's own loop; reproduce them with `--native`.
