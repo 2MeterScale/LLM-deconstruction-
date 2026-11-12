@@ -1,0 +1,26 @@
+{
+  "model": "huginn",
+  "max_steps": 128,
+  "eval_steps": [
+    1,
+    2,
+    4,
+    8,
+    16,
+    24,
+    32,
+    40,
+    48,
+    64,
+    96,
+    128
+  ],
+  "n_seq": 16,
+  "seq_len": 256,
+  "batch_size": 4,
+  "device": "mps",
+  "seed": 0,
+  "out": "results/exp2_pretrained",
+  "train_steps": 32,
+  "n_tokens_total": 304209
+}
